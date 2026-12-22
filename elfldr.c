@@ -355,7 +355,15 @@ elfldr_set_heap_size(pid_t pid, uint32_t size) {
   intptr_t sceLibcHeapSize;
   intptr_t sceLibcParam;
   intptr_t sceProcParam;
+  intptr_t base = 0;
   intptr_t buf;
+
+  // From 14.02 the eboot is not relocated yet, so its pointers are still offsets
+  if(kernel_get_fw_version() >= 0x14020000
+     && !(base = kernel_dynlib_mapbase_addr(pid, 0))) {
+    LOG_PUTS("kernel_dynlib_mapbase_addr failed");
+    return -1;
+  }
 
   if((buf = pt_mmap(pid, 0, PAGE_SIZE, PROT_READ | PROT_WRITE,
                     MAP_ANONYMOUS | MAP_PRIVATE, -1, 0))
@@ -380,6 +388,7 @@ elfldr_set_heap_size(pid_t pid, uint32_t size) {
     pt_munmap(pid, buf, PAGE_SIZE);
     return -1;
   }
+  sceLibcParam += base;
 
   if(mdbg_copyout(pid, sceLibcParam + 16, &sceLibcHeapSize,
                   sizeof(sceLibcHeapSize))) {
@@ -387,6 +396,7 @@ elfldr_set_heap_size(pid_t pid, uint32_t size) {
     pt_munmap(pid, buf, PAGE_SIZE);
     return -1;
   }
+  sceLibcHeapSize += base;
 
   if(mdbg_setint(pid, sceLibcHeapSize, size)) {
     LOG_PERROR("mdbg_setint");
@@ -557,7 +567,9 @@ elfldr_spawn(int stdio, char *const argv[], uint8_t *elf, size_t elf_size) {
   free(stack);
   close(kq);
 
-  if(pt_dynlib_process_needed_and_relocate(pid)) {
+  // From 14.02 rtld fails if the eboot has already been relocated
+  if(kernel_get_fw_version() < 0x14020000
+     && pt_dynlib_process_needed_and_relocate(pid)) {
     LOG_PT_PERROR(pid, "pt_dynlib_process_needed_and_relocate");
     pt_detach(pid, SIGKILL);
     return -1;
